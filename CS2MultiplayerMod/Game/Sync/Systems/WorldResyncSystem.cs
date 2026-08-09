@@ -20,7 +20,6 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         private readonly ConcurrentQueue<ConnectionId> _joinTargets = new ConcurrentQueue<ConnectionId>();
         private readonly List<ConnectionId> _targets = new List<ConnectionId>();
 
-        private const long MinSaveReuseWindowMs = 60000; // 60s idempotency window
         private AutoSaveSystem _autoSave;
         private Observer _observer;
         private Task _saveTask;
@@ -108,11 +107,11 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
             if (_targets.Count == 0) return;
 
-            // Idempotent Fast-Path: If a resync save was completed recently (< 60s ago) and this is NOT
-            // an explicit scheduled interval broadcast, reuse the recent save instead of starting a new save!
-            if (_lastResyncMs > 0 && now - _lastResyncMs < MinSaveReuseWindowMs && !_targets.Contains(ConnectionId.None) && _lastCompletedSaveUtc != DateTime.MinValue)
+            // Idempotent Fast-Path: If a resync save was completed within the configured resync interval
+            // and this is NOT an explicit broadcast to everyone, reuse the recent save instead of starting a new save!
+            if (_lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs && !_targets.Contains(ConnectionId.None) && _lastCompletedSaveUtc != DateTime.MinValue)
             {
-                Mod.log.Info("[MP] World re-sync: reusing fresh save from " + (now - _lastResyncMs) + "ms ago for " + _targets.Count + " target(s).");
+                Mod.log.Info("[MP] World re-sync: reusing recent save from " + (now - _lastResyncMs) + "ms ago for " + _targets.Count + " joining target(s).");
                 for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _lastCompletedSaveUtc);
                 _targets.Clear();
                 return;
