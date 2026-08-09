@@ -71,6 +71,43 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         }
 
         /// <summary>
+        /// Strategy 5 Fast-Path: Applies an in-memory incremental state delta bundle instantly
+        /// without unloading or reloading the game map.
+        /// </summary>
+        private void ApplyIncomingDeltas()
+        {
+            IncrementalDeltaSyncMessage delta;
+            while (_incomingDeltas.TryDequeue(out delta))
+            {
+                if (delta == null || delta.Channels == null) continue;
+
+                int appliedChannels = 0;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+
+                for (int i = 0; i < delta.Channels.Count; i++)
+                {
+                    var item = delta.Channels[i];
+                    IStateChannel channel;
+                    if (!_channels.TryGetValue(item.ChannelId, out channel)) continue;
+
+                    try
+                    {
+                        channel.Apply(EntityManager, new NetworkReader(item.Data));
+                        appliedChannels++;
+                    }
+                    catch (System.Exception ex)
+                    {
+                        Mod.log.Warn("[MP] Strategy 5: error applying delta channel " + item.ChannelId + ": " + ex.Message);
+                    }
+                }
+
+                sw.Stop();
+                Mod.log.Info("[MP] Strategy 5 Fast-Path: Realized in-memory state delta across " + appliedChannels +
+                             " channels in " + sw.ElapsedMilliseconds + " ms. (0s reload time!)");
+            }
+        }
+
+        /// <summary>
         /// Editable channels honor in-flight edits: matching snapshot confirms it;
         /// different snapshot held off until edit window expires, then wins.
         /// </summary>

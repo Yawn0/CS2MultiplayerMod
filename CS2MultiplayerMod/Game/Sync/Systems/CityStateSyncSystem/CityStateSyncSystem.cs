@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using Game;
 using Unity.Entities;
+using CS2MultiplayerMod.Core.Networking;
 using CS2MultiplayerMod.Core.Protocol;
 using CS2MultiplayerMod.Core.Protocol.Messages;
 using CS2MultiplayerMod.Core.Session;
@@ -32,6 +33,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         private readonly HashSet<byte> _editable = new HashSet<byte>();
         private readonly ConcurrentQueue<StateSnapshotMessage> _incoming = new ConcurrentQueue<StateSnapshotMessage>();
         private readonly ConcurrentQueue<StateEditMessage> _incomingEdits = new ConcurrentQueue<StateEditMessage>();
+        private readonly ConcurrentQueue<IncrementalDeltaSyncMessage> _incomingDeltas = new ConcurrentQueue<IncrementalDeltaSyncMessage>();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
 
         // Client-side edit tracking: what the host last sent per editable channel, and
@@ -79,7 +81,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
             if (Mod.Service != null)
             {
-                _observer = new Observer(_incoming, _incomingEdits);
+                _observer = new Observer(_incoming, _incomingEdits, _incomingDeltas);
                 Mod.Service.Session.AddObserver(_observer);
             }
         }
@@ -121,6 +123,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
             {
                 DetectLocalEdits(session);
                 ApplyIncoming();
+                ApplyIncomingDeltas();
             }
         }
 
@@ -199,20 +202,47 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
 
 
+        /// <summary>
+        /// Strategy 5 Fast-Path: Broadcasts an in-memory state delta bundle across all 15 channels.
+        /// Replaces 130MB .cok save file streams with instantaneous live state patching.
+        /// </summary>
+        public void BroadcastIncrementalDelta(MultiplayerSession session, ConnectionId target)
+        {
+            if (session == null || session.Role != SessionRole.Host) return;
+
+            var channelList = new List<IncrementalDeltaSyncMessage.ChannelPayload>();
+            foreach (var pair in _channels)
+            {
+                var writer = new NetworkWriter(64);
+                if (pair.Value.Capture(EntityManager, writer))
+                {
+                    channelList.Add(new IncrementalDeltaSyncMessage.ChannelPayload(pair.Key, writer.ToArray()));
+                }
+            }
+
+            var message = new IncrementalDeltaSyncMessage(channelList);
+            session.SendIncrementalDelta(message, target);
+            Mod.log.Info("[MP] Strategy 5 Fast-Path: Broadcasted incremental state delta (" + channelList.Count +
+                         " channels) to " + (target.IsNone ? "all peers" : target.ToString()) + ".");
+        }
+
         /// <summary>Bridges session callbacks (sim thread) into this system's queues.</summary>
         private sealed class Observer : SessionObserver
         {
             private readonly ConcurrentQueue<StateSnapshotMessage> _snapshots;
             private readonly ConcurrentQueue<StateEditMessage> _edits;
+            private readonly ConcurrentQueue<IncrementalDeltaSyncMessage> _deltas;
 
-            public Observer(ConcurrentQueue<StateSnapshotMessage> snapshots, ConcurrentQueue<StateEditMessage> edits)
+            public Observer(ConcurrentQueue<StateSnapshotMessage> snapshots, ConcurrentQueue<StateEditMessage> edits, ConcurrentQueue<IncrementalDeltaSyncMessage> deltas)
             {
                 _snapshots = snapshots;
                 _edits = edits;
+                _deltas = deltas;
             }
 
             public override void OnStateReceived(StateSnapshotMessage snapshot) => SyncInbox.Push(_snapshots, snapshot);
             public override void OnStateEditReceived(StateEditMessage edit) => SyncInbox.Push(_edits, edit);
+            public override void OnIncrementalDeltaReceived(IncrementalDeltaSyncMessage message) => SyncInbox.Push(_deltas, message);
         }
     }
 }

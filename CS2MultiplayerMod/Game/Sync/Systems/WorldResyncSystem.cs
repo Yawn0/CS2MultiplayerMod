@@ -102,23 +102,39 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
             // due broadcast), and the client reloaded the map on the second copy, wiping whatever
             // synced in between. With no handshaked peer the timer keeps resetting, so the first
             // real interval only elapses once someone is actually connected.
+            bool isPeriodicSync = false;
             if (_lastResyncMs < 0 || !HasPeers(session)) _lastResyncMs = now;
             else if (now - _lastResyncMs >= service.ResyncIntervalMs && !_targets.Contains(ConnectionId.None))
             {
                 _targets.Add(ConnectionId.None);
-                _forcedResync = true; // Scheduled periodic broadcast forces a fresh save
+                isPeriodicSync = true;
             }
 
             if (_targets.Count == 0) return;
 
-            // Idempotent Fast-Path: If this is an automatic join (NOT a forced user request / sync button / scheduled broadcast)
+            // Idempotent Fast-Path: If this is an automatic join (NOT a forced user request / sync button)
             // AND a save was completed within the configured resync interval, reuse the recent save instead of starting a new save!
-            if (!_forcedResync && _lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs && _lastCompletedSaveUtc != DateTime.MinValue)
+            if (!_forcedResync && !isPeriodicSync && _lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs && _lastCompletedSaveUtc != DateTime.MinValue)
             {
-                Mod.log.Info("[MP] World re-sync: reusing recent save from " + (now - _lastResyncMs) + "ms ago for " + _targets.Count + " joining target(s).");
+                Mod.log.Info("[MP] World re-sync: reusing recent save from " + ((now - _lastResyncMs) / 1000) + "s ago for " + _targets.Count + " joining target(s). (Configured idempotency window: " + (service.ResyncIntervalMs / 60000) + " min).");
                 for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _lastCompletedSaveUtc);
                 _targets.Clear();
                 return;
+            }
+
+            // Strategy 5 Fast-Path: Periodic interval resyncs use lightweight in-memory incremental delta sync
+            // instead of triggering a 130MB savegame write and full map reload.
+            if (isPeriodicSync && !_forcedResync)
+            {
+                var citySync = World.GetOrCreateSystemManaged<CityStateSyncSystem>();
+                if (citySync != null)
+                {
+                    Mod.log.Info("[MP] Strategy 5 Fast-Path: Running periodic in-memory incremental delta sync for all peers. (0s map reload!)");
+                    citySync.BroadcastIncrementalDelta(session, ConnectionId.None);
+                    _targets.Clear();
+                    _lastResyncMs = now;
+                    return;
+                }
             }
 
             // A broadcast already reaches everyone, so drop any individual join targets riding in the

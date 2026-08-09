@@ -219,6 +219,9 @@ namespace CS2MultiplayerMod.Core.Session
                 case MessageType.ResyncRequest:
                     HandleResyncRequest(connection, peer, nowUnixMs);
                     break;
+                case MessageType.IncrementalDeltaSync:
+                    HandleIncrementalDelta(connection, peer, (IncrementalDeltaSyncMessage)message);
+                    break;
             }
         }
 

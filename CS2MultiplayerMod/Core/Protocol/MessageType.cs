@@ -50,5 +50,9 @@ namespace CS2MultiplayerMod.Core.Protocol
         /// for incompatible client detection.
         /// </summary>
         HandshakeChallenge = 11,
+
+        /// Host -> client: Strategy 5 fast-path incremental state delta across all channels.
+        /// Replaces 130MB .cok save file reloads with instant in-memory state patching.
+        IncrementalDeltaSync = 12,
     }
 }

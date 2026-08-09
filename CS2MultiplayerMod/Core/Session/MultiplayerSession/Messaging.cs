@@ -208,6 +208,25 @@ namespace CS2MultiplayerMod.Core.Session
             BroadcastToAll(new StateSnapshotMessage(channelId, data), ConnectionId.None);
         }
 
+        public void SendIncrementalDelta(IncrementalDeltaSyncMessage message, ConnectionId target)
+        {
+            if (Role != SessionRole.Host || Status != SessionStatus.Connected || message == null) return;
+            if (!target.IsNone)
+                SendTo(target, message);
+            else
+                BroadcastToAll(message, ConnectionId.None);
+        }
+
+        private void HandleIncrementalDelta(ConnectionId from, Peer peer, IncrementalDeltaSyncMessage message)
+        {
+            if (Role == SessionRole.Host)
+            {
+                Punt(from, peer, "client sent host-only incremental state delta", "IncrementalDeltaSync");
+                return;
+            }
+            NotifyIncrementalDelta(message);
+        }
+
         private void HandleState(ConnectionId from, Peer peer, StateSnapshotMessage snapshot)
         {
             // Only clients apply replicated state; a client pushing "authoritative"

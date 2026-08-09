@@ -109,6 +109,13 @@ namespace CS2MultiplayerMod.Core.Session
                 catch (Exception ex) { LogObserverError("OnBlobReceived", ex); }
         }
 
+        private void NotifyIncrementalDelta(IncrementalDeltaSyncMessage message)
+        {
+            for (int i = 0; i < _observers.Count; i++)
+                try { _observers[i].OnIncrementalDeltaReceived(message); }
+                catch (Exception ex) { LogObserverError("OnIncrementalDeltaReceived", ex); }
+        }
+
         private void LogObserverError(string callback, Exception ex)
         {
             _log.Error("Observer crashed in " + callback + " (session continues): " + ex);

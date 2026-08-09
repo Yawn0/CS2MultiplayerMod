@@ -39,6 +39,9 @@ namespace CS2MultiplayerMod.Core.Session
         /// </summary>
         void OnResyncRequested(int playerId, ConnectionId connection);
 
+        /// <summary>Strategy 5 Fast-Path: A live incremental state delta arrived across state channels.</summary>
+        void OnIncrementalDeltaReceived(IncrementalDeltaSyncMessage message);
+
         void OnError(string message);
     }
 
@@ -55,6 +58,7 @@ namespace CS2MultiplayerMod.Core.Session
         public virtual void OnPlayerStateReceived(PlayerStateMessage state) { }
         public virtual void OnBlobReceived(string channel, byte[] data) { }
         public virtual void OnResyncRequested(int playerId, ConnectionId connection) { }
+        public virtual void OnIncrementalDeltaReceived(IncrementalDeltaSyncMessage message) { }
         public virtual void OnError(string message) { }
     }
 }
