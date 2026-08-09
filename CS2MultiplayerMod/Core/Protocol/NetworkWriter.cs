@@ -59,12 +59,18 @@ namespace CS2MultiplayerMod.Core.Protocol
             }
         }
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Explicit)]
+        private struct FloatIntConverter
+        {
+            [System.Runtime.InteropServices.FieldOffset(0)] public float FloatValue;
+            [System.Runtime.InteropServices.FieldOffset(0)] public int IntValue;
+        }
+
         public void WriteFloat(float value)
         {
-            // BitConverter is little-endian on every supported (x86/ARM) target, matching
-            // the manual little-endian integer writes above.
-            byte[] bytes = BitConverter.GetBytes(value);
-            WriteBytes(bytes, 0, 4);
+            FloatIntConverter converter = default(FloatIntConverter);
+            converter.FloatValue = value;
+            WriteInt(converter.IntValue);
         }
 
         public void WriteString(string value)

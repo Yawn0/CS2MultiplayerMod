@@ -13,12 +13,13 @@ namespace CS2MultiplayerMod.Core.Session
     /// </summary>
     internal sealed class BlobReassembler
     {
-        private readonly MemoryStream _buffer = new MemoryStream();
+        private readonly MemoryStream _buffer;
 
         public BlobReassembler(int expectedBytes, long nowMs)
         {
             ExpectedBytes = expectedBytes;
             LastChunkAtMs = nowMs;
+            _buffer = new MemoryStream(expectedBytes > 0 ? expectedBytes : 256 * 1024);
         }
 
         public int ExpectedBytes { get; }

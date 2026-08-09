@@ -23,6 +23,11 @@ namespace CS2MultiplayerMod.Game.Sync.Players
         private long _lastLogMs;
         private int _sent;
 
+        private float3 _lastSentFocus;
+        private float3 _lastSentEye;
+        private float _lastSentYaw;
+        private bool _hasSentPosition;
+
         protected override void OnCreate()
         {
             base.OnCreate();
@@ -61,6 +66,21 @@ namespace CS2MultiplayerMod.Game.Sync.Players
                 focus = controller.pivot;
                 yaw = controller.rotation.y;
             }
+
+            if (_hasSentPosition &&
+                math.distancesq(focus, _lastSentFocus) < 0.0025f &&
+                math.distancesq(eye, _lastSentEye) < 0.0025f &&
+                math.abs(yaw - _lastSentYaw) < 0.01f &&
+                now - _lastSentMs < 5000)
+            {
+                return;
+            }
+
+            _lastSentFocus = focus;
+            _lastSentEye = eye;
+            _lastSentYaw = yaw;
+            _hasSentPosition = true;
+            _lastSentMs = now;
 
             session.SendPlayerState(focus.x, focus.y, focus.z, eye.x, eye.y, eye.z, yaw);
             _sent++;

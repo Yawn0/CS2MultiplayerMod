@@ -127,6 +127,8 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         // ---- Host ------------------------------------------------------------
 
 
+        private readonly Dictionary<byte, byte[]> _lastSentHostPayload = new Dictionary<byte, byte[]>();
+
         private void CaptureAndBroadcast(MultiplayerSession session)
         {
             long now = _clock.ElapsedMilliseconds;
@@ -137,7 +139,18 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
             foreach (var pair in _channels)
             {
                 var writer = new NetworkWriter(64);
-                if (pair.Value.Capture(EntityManager, writer)) { session.SendState(pair.Key, writer.ToArray()); sent++; }
+                if (pair.Value.Capture(EntityManager, writer))
+                {
+                    byte[] payload = writer.ToArray();
+                    byte[] previous;
+                    if (_lastSentHostPayload.TryGetValue(pair.Key, out previous) && BytesEqual(payload, previous))
+                    {
+                        continue; // Payload unchanged - skip redundant network broadcast
+                    }
+                    _lastSentHostPayload[pair.Key] = payload;
+                    session.SendState(pair.Key, payload);
+                    sent++;
+                }
             }
 
             // Heartbeat every ~30 s so the log shows state replication is alive without spam.

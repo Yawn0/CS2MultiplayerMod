@@ -127,6 +127,7 @@ namespace CS2MultiplayerMod.Core.Networking.Tcp
         /// <summary>Drains the send queue, doing the blocking socket writes off the game thread.</summary>
         private void SendLoop()
         {
+            byte[] frameBuffer = new byte[64 * 1024];
             try
             {
                 foreach (byte[] payload in _sendQueue.GetConsumingEnumerable())
@@ -135,10 +136,27 @@ namespace CS2MultiplayerMod.Core.Networking.Tcp
                     {
                         Stream stream = _stream;
                         if (stream == null) continue; // closed before the stream was ready
-                        WriteLength(payload.Length);
-                        stream.Write(_sendPrefix, 0, 4);
-                        stream.Write(payload, 0, payload.Length);
-                        stream.Flush();
+                        int len = payload.Length;
+                        if (len <= 64 * 1024 - 4)
+                        {
+                            frameBuffer[0] = (byte)(len & 0xFF);
+                            frameBuffer[1] = (byte)((len >> 8) & 0xFF);
+                            frameBuffer[2] = (byte)((len >> 16) & 0xFF);
+                            frameBuffer[3] = (byte)((len >> 24) & 0xFF);
+                            Buffer.BlockCopy(payload, 0, frameBuffer, 4, len);
+                            stream.Write(frameBuffer, 0, len + 4);
+                        }
+                        else
+                        {
+                            WriteLength(len);
+                            stream.Write(_sendPrefix, 0, 4);
+                            stream.Write(payload, 0, len);
+                        }
+
+                        if (_sendQueue.Count == 0)
+                        {
+                            stream.Flush();
+                        }
                     }
                     finally
                     {
