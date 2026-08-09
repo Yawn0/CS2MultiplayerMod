@@ -20,6 +20,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         private readonly ConcurrentQueue<ConnectionId> _joinTargets = new ConcurrentQueue<ConnectionId>();
         private readonly List<ConnectionId> _targets = new List<ConnectionId>();
 
+        private const long MinSaveReuseWindowMs = 60000; // 60s idempotency window
         private AutoSaveSystem _autoSave;
         private Observer _observer;
         private Task _saveTask;
@@ -27,6 +28,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         private long _lastResyncMs = -1;
         private long _saveStartMs;
         private DateTime _saveStartUtc;
+        private DateTime _lastCompletedSaveUtc = DateTime.MinValue;
 
         protected override void OnCreate()
         {
@@ -80,6 +82,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
                     // Stream only the save the just-completed task actually produced —
                     // never an unrelated file that happens to be newest in the folder.
                     for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _saveStartUtc);
+                    _lastCompletedSaveUtc = _saveStartUtc;
                 }
                 _targets.Clear();
                 _saving = false;
@@ -104,6 +107,16 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
                 _targets.Add(ConnectionId.None);
 
             if (_targets.Count == 0) return;
+
+            // Idempotent Fast-Path: If a resync save was completed recently (< 60s ago) and this is NOT
+            // an explicit scheduled interval broadcast, reuse the recent save instead of starting a new save!
+            if (_lastResyncMs > 0 && now - _lastResyncMs < MinSaveReuseWindowMs && !_targets.Contains(ConnectionId.None) && _lastCompletedSaveUtc != DateTime.MinValue)
+            {
+                Mod.log.Info("[MP] World re-sync: reusing fresh save from " + (now - _lastResyncMs) + "ms ago for " + _targets.Count + " target(s).");
+                for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _lastCompletedSaveUtc);
+                _targets.Clear();
+                return;
+            }
 
             // A broadcast already reaches everyone, so drop any individual join targets riding in the
             // same save — otherwise those clients receive the blob twice.
