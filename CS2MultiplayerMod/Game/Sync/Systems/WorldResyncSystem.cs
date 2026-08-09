@@ -20,7 +20,6 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         private readonly ConcurrentQueue<ConnectionId> _joinTargets = new ConcurrentQueue<ConnectionId>();
         private readonly List<ConnectionId> _targets = new List<ConnectionId>();
 
-        private const long MinSaveReuseWindowMs = 60000; // 60s idempotency window
         private AutoSaveSystem _autoSave;
         private Observer _observer;
         private Task _saveTask;
