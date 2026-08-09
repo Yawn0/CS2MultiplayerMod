@@ -20,10 +20,12 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
         private readonly ConcurrentQueue<ConnectionId> _joinTargets = new ConcurrentQueue<ConnectionId>();
         private readonly List<ConnectionId> _targets = new List<ConnectionId>();
 
+        private const long MinSaveReuseWindowMs = 60000; // 60s idempotency window
         private AutoSaveSystem _autoSave;
         private Observer _observer;
         private Task _saveTask;
         private bool _saving;
+        private bool _forcedResync;
         private long _lastResyncMs = -1;
         private long _saveStartMs;
         private DateTime _saveStartUtc;
@@ -37,7 +39,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
             if (Mod.Service != null)
             {
-                _observer = new Observer(_joinTargets);
+                _observer = new Observer(this, _joinTargets);
                 Mod.Service.Session.AddObserver(_observer);
             }
         }
@@ -86,7 +88,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
                 _targets.Clear();
                 _saving = false;
                 _saveTask = null;
-                _lastResyncMs = now;
+                _lastResyncMs = now; // Resets the periodic timer!
                 return;
             }
 
@@ -103,13 +105,16 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
             // real interval only elapses once someone is actually connected.
             if (_lastResyncMs < 0 || !HasPeers(session)) _lastResyncMs = now;
             else if (now - _lastResyncMs >= service.ResyncIntervalMs && !_targets.Contains(ConnectionId.None))
+            {
                 _targets.Add(ConnectionId.None);
+                _forcedResync = true; // Scheduled periodic broadcast forces a fresh save
+            }
 
             if (_targets.Count == 0) return;
 
-            // Idempotent Fast-Path: If a resync save was completed within the configured resync interval
-            // and this is NOT an explicit broadcast to everyone, reuse the recent save instead of starting a new save!
-            if (_lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs && !_targets.Contains(ConnectionId.None) && _lastCompletedSaveUtc != DateTime.MinValue)
+            // Idempotent Fast-Path: If this is an automatic join (NOT a forced user request / sync button / scheduled broadcast)
+            // AND a save was completed within the configured resync interval, reuse the recent save instead of starting a new save!
+            if (!_forcedResync && _lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs && _lastCompletedSaveUtc != DateTime.MinValue)
             {
                 Mod.log.Info("[MP] World re-sync: reusing recent save from " + (now - _lastResyncMs) + "ms ago for " + _targets.Count + " joining target(s).");
                 for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _lastCompletedSaveUtc);
@@ -125,6 +130,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
                 _targets.Add(ConnectionId.None);
             }
 
+            _forcedResync = false;
             StartSave(service);
         }
 
@@ -161,8 +167,13 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
         private sealed class Observer : SessionObserver
         {
+            private readonly WorldResyncSystem _system;
             private readonly ConcurrentQueue<ConnectionId> _sink;
-            public Observer(ConcurrentQueue<ConnectionId> sink) { _sink = sink; }
+            public Observer(WorldResyncSystem system, ConcurrentQueue<ConnectionId> sink)
+            {
+                _system = system;
+                _sink = sink;
+            }
 
             public override void OnPeerJoined(Peer peer)
             {
@@ -175,6 +186,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
             public override void OnResyncRequested(int playerId, ConnectionId connection)
             {
                 _sink.Enqueue(connection);
+                _system._forcedResync = true;
                 Mod.log.Info("[MP] World re-sync: queued manual request from player #" + playerId +
                              " for " + (connection.IsNone ? "all clients" : connection.ToString()) + ".");
             }
