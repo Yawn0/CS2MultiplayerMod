@@ -1,26 +1,24 @@
 <Publish>
 	<!--Id must be set in order to update existed mod. it is not required for publishing mod for the first time-->
-	<ModId Value="150432" />
+	<ModId Value="154606" />
 	<!--Name of the mod to display to players-->
-	<DisplayName Value="CS2 Multiplayer Mod" />
+	<DisplayName Value="CS2 Multiplayer TEST" />
 	<!--Short description of the mod-->
-	<ShortDescription Value="Multiplayer mod, build one shared city with a friend" />
+	<ShortDescription Value="Multiplayer Improved" />
 	<!--Long description of the mod. Single line or multi line. Supports minimal markdown subset-->
 	<LongDescription>
-Play Cities: Skylines II together. CS2 Multiplayer Mod lets you and your friends build one shared city at the same time.
-The mod is experimental, back up your saves and expect rough edges while it grows!
-Host-authoritative and friend-focused: set a password, share your IP-address, and build together. This project is not affiliated with, endorsed by, or sponsored by Colossal Order, Paradox Interactive or Iceflake Studio.
+		This is a personalized test version for the already established "CS2 Multiplayer Mod" 
 	</LongDescription>
 	<!--Thumbnail-->
-	<Thumbnail Value="Properties/Thumbnail.png" />
-	<!--Screenshot, can be set1 multiple times-->
+	<Thumbnail Value="Properties/ThumbnailTEST.png" />
+	<!--Screenshot, can be set multiple times-->
 	<Screenshot Value="" />
 	<!--Tag, can be set multiple times-->
 	<Tag Value="Code Mod" />
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="" />
 	<!--Version of the mod-->
-	<ModVersion Value="0.1.3" />
+	<ModVersion Value="0.1.4.3" />
 	<!--Recommended version of the base game to use the mod-->
 	<GameVersion Value="1.6.*" />
 	<!--Dependency for the mod, can be set multiple times-->
@@ -29,16 +27,28 @@ Host-authoritative and friend-focused: set a password, share your IP-address, an
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-		- Fixed: Building placement issues
-		- Fixed: Street not syncing
-		- Optimized: Network traffic
-		- Optimized: Street Placement
-		- Added: New Crash logging system
-		
+		## Key Changes
+
+		### 1. Strategy 5 Fast-Path Incremental Delta Sync
+
+		• In-Memory State Patching: Replaced 130MB .cok save file transfers and 30-45s map reloads during periodic syncs with a sub-10ms in-memory state delta broadcast (~50KB payload across
+		15 channels).
+		• Protocol Message: Added IncrementalDeltaSyncMessage (MessageType.IncrementalDeltaSync = 12) with payload size caps (1MB limit, ≤256 channels).
+
+		### 2. Sync Decision-Making and Idempotency System
+
+		• Save-Reuse Idempotency: Automatic joins within the configured resync interval (15-45 mins) reuse recent saves to prevent double map reloads.
+		• Forced Sync Reset: Manual /sync chat command or options button sets _forcedResync, overriding idempotency to force a fresh live save and reset the interval timer.
+		• Drift Isolation: Eliminated 3-second auto-resync triggers from third-party forks that caused infinite 2-minute map reloads.
+
+		### 3. Network and Protocol Performance
+
+		• Zero-Allocation WriteFloat: Used FloatIntConverter struct reinterpretation to eliminate GC allocations during camera and position updates.
+		• Fast Inbox Counter: Added O(1) atomic queue counters in SyncInbox.cs.
+		• TCP Packet Coalescing: Combined packet headers and body writes in FramedConnection.cs.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
-	<ExternalLink Type="discord" Url="https://discord.gg/KFZTW2YSJt" />
-	<ExternalLink Type="github" Url="https://github.com/Rollocraft/CS2MultiplayerMod" />
+	<ExternalLink Type="" Url="" />
 	<!--Supported values Public, Private, Unlisted-->
 	<AccessLevel Value="Public" />
 </Publish>
