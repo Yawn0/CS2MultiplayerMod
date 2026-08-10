@@ -145,6 +145,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
 
         private void DisableQueryEntities(EntityQuery query, List<Entity> destination)
         {
+            if (query.IsEmptyIgnoreFilter) return;
             NativeArray<Entity> entities = query.ToEntityArray(Allocator.Temp);
             try
             {
@@ -181,9 +182,10 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
                 Entity entity = entities[i];
                 if (!EntityManager.Exists(entity)) continue;
                 if (clearPreview && ClearTempEntity(entity)) cleared++;
-                if (EntityManager.Exists(entity) && EntityManager.HasComponent<Disabled>(entity))
+                else if (EntityManager.HasComponent<Disabled>(entity))
                     EntityManager.RemoveComponent<Disabled>(entity);
             }
+            entities.Clear();
             return cleared;
         }
 
@@ -253,6 +255,12 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
         {
             _localToolOutputProtectedThisFrame = false;
             if (!_pendingApply) return;
+
+            if (_protectedRemoteNetTemps.Count > 0)
+            {
+                _localToolOutputProtectedThisFrame = true;
+                return;
+            }
 
             global::Game.Tools.ToolBaseSystem tool = _toolSystem != null ? _toolSystem.activeTool : null;
             if (tool == null || (tool.applyMode != global::Game.Tools.ApplyMode.Apply &&
