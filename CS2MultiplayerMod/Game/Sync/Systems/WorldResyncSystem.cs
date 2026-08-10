@@ -96,15 +96,14 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
             while (_joinTargets.TryDequeue(out joined))
                 if (!_targets.Contains(joined)) _targets.Add(joined);
 
-            // Slide the interval timer while hosting alone: an idle host that outlived the interval
-            // must NOT fire an instantly-due periodic broadcast the moment the first client joins —
-            // that streamed the whole world twice back-to-back (the newcomer's own stream plus the
-            // due broadcast), and the client reloaded the map on the second copy, wiping whatever
-            // synced in between. With no handshaked peer the timer keeps resetting, so the first
-            // real interval only elapses once someone is actually connected.
+            // Periodic timer: only counts while at least one handshaked peer exists. Do NOT slide
+            // _lastResyncMs while alone – that made the timer appear "recent" (45ms) after 9min alone
+            // and caused stale save reuse (log: "reusing recent save from 45ms ago" with 2min old file).
+            // _lastResyncMs stays at last actual resync until a peer exists.
             bool isPeriodicSync = false;
-            if (_lastResyncMs < 0 || !HasPeers(session)) _lastResyncMs = now;
-            else if (now - _lastResyncMs >= service.ResyncIntervalMs && !_targets.Contains(ConnectionId.None))
+            bool hasPeers = HasPeers(session);
+            if (_lastResyncMs < 0 && hasPeers) _lastResyncMs = now;
+            else if (hasPeers && _lastResyncMs >= 0 && now - _lastResyncMs >= service.ResyncIntervalMs && !_targets.Contains(ConnectionId.None))
             {
                 _targets.Add(ConnectionId.None);
                 isPeriodicSync = true;
@@ -112,29 +111,48 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
             if (_targets.Count == 0) return;
 
-            // Idempotent Fast-Path: If this is an automatic join (NOT a forced user request / sync button)
-            // AND a save was completed within the configured resync interval, reuse the recent save instead of starting a new save!
-            if (!_forcedResync && !isPeriodicSync && _lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs && _lastCompletedSaveUtc != DateTime.MinValue)
+            // Idempotent Fast-Path: reuse the last resync save for a fresh join if that save is still
+            // fresh (age < ResyncIntervalMs). Use wall-clock age of the save, not _lastResyncMs sliding,
+            // so a host alone for 9min does not falsely appear "recent". Do not reuse for a broadcast.
+            if (!_forcedResync && _lastCompletedSaveUtc != DateTime.MinValue && !_targets.Contains(ConnectionId.None))
             {
-                Mod.log.Info("[MP] World re-sync: reusing recent save from " + ((now - _lastResyncMs) / 1000) + "s ago for " + _targets.Count + " joining target(s). (Configured idempotency window: " + (service.ResyncIntervalMs / 60000) + " min).");
-                for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _lastCompletedSaveUtc);
-                _targets.Clear();
-                return;
-            }
-
-            // Strategy 5 Fast-Path: Periodic interval resyncs use lightweight in-memory incremental delta sync
-            // instead of triggering a 130MB savegame write and full map reload.
-            if (isPeriodicSync && !_forcedResync)
-            {
-                var citySync = World.GetOrCreateSystemManaged<CityStateSyncSystem>();
-                if (citySync != null)
+                double ageMs = (DateTime.UtcNow - _lastCompletedSaveUtc).TotalMilliseconds;
+                // Also keep the original guard as a safety: last resync must not be ancient.
+                bool saveFresh = ageMs >= 0 && ageMs < service.ResyncIntervalMs;
+                bool timerFresh = _lastResyncMs > 0 && now - _lastResyncMs < service.ResyncIntervalMs;
+                if (saveFresh && timerFresh)
                 {
-                    Mod.log.Info("[MP] Strategy 5 Fast-Path: Running periodic in-memory incremental delta sync for all peers. (0s map reload!)");
-                    citySync.BroadcastIncrementalDelta(session, ConnectionId.None);
+                    Mod.log.Info("[MP] World re-sync: reusing recent save from " + ((int)(ageMs / 1000)) + "s ago for " + _targets.Count + " joining target(s). (Configured idempotency window: " + (service.ResyncIntervalMs / 60000) + " min).");
+                    for (int i = 0; i < _targets.Count; i++) service.StreamWorld(_targets[i], _lastCompletedSaveUtc);
                     _targets.Clear();
-                    _lastResyncMs = now;
                     return;
                 }
+            }
+
+            // Strategy 5: periodic delta is NOT a replacement for the full-world resync (only 15 city
+            // state channels, no terrain/net/buildings). Keep periodic as a full save/stream. If you
+            // want the lightweight city-state delta, send it as an *additional* piggyback, not instead.
+            // When a periodic broadcast coincides with a fresh join, the join must get the blob – do not
+            // consume the targets with a delta and drop the join.
+            if (isPeriodicSync && !_forcedResync)
+            {
+                // Opportunistic delta piggyback for city state (non-destructive, runs alongside the
+                // full save). Do NOT clear targets or return – fall through to StartSave below so
+                // the joining peer still receives the map blob.
+                try
+                {
+                    var citySync = World.GetOrCreateSystemManaged<CityStateSyncSystem>();
+                    if (citySync != null)
+                    {
+                        Mod.log.Info("[MP] Strategy 5: piggyback incremental city-state delta alongside periodic full resync.");
+                        citySync.BroadcastIncrementalDelta(session, ConnectionId.None);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Mod.log.Warn("[MP] Strategy 5 piggyback failed: " + ex.Message);
+                }
+                // Do NOT return – periodic still needs a full world save below.
             }
 
             // A broadcast already reaches everyone, so drop any individual join targets riding in the

@@ -45,7 +45,6 @@ namespace CS2MultiplayerMod.Game.Sync.Players
 
             long now = _clock.ElapsedMilliseconds;
             if (now - _lastSentMs < SendIntervalMs) return;
-            _lastSentMs = now;
 
             if (_camera == null)
             {
@@ -67,6 +66,8 @@ namespace CS2MultiplayerMod.Game.Sync.Players
                 yaw = controller.rotation.y;
             }
 
+            // Throttle sub-millimeter noise, but heartbeat every 5s so idle players remain visible.
+            // Use time since last *actual* send (_lastSentMs) not since last check.
             if (_hasSentPosition &&
                 math.distancesq(focus, _lastSentFocus) < 0.0025f &&
                 math.distancesq(eye, _lastSentEye) < 0.0025f &&

@@ -153,7 +153,10 @@ namespace CS2MultiplayerMod.Core.Networking.Tcp
                             stream.Write(payload, 0, len);
                         }
 
-                        if (_sendQueue.Count == 0)
+                        // Flush small-message batches promptly but do not hold 64MB blob chunks
+                        // without flush: flush when queue empty or after a large payload so net
+                        // commands queued behind a map blob are not starved for seconds.
+                        if (_sendQueue.Count == 0 || payload.Length > 32 * 1024)
                         {
                             stream.Flush();
                         }

@@ -55,16 +55,48 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
             // Definitions created on the prior ToolUpdate have now become remote Temp net entities.
             // A quiet local-tool frame applies only that enabled net set. On a local Apply/Clear frame,
             // BeginRealizeFrame protected the remote set instead and this transaction waits intact.
+            // Protected remotes are Disabled (excluded from _tempNetEntities) so include them in the count.
             if (_pendingApply)
             {
-                int isolatedCount = _tempNetEntities.CalculateEntityCount();
-                if (isolatedCount > 0 && ArmedBatchReferencesVanishedOriginal())
+                int visibleCount = _tempNetEntities.CalculateEntityCount();
+                int protectedCount = _protectedRemoteNetTemps.Count;
+                int isolatedCount = visibleCount + protectedCount;
+                // If protected, the visible set is the local preview (still Disabled via Prepare) – the
+                // protected set is the work we must commit. Use it as the isolated count while protected.
+                if (protectedCount > 0 && visibleCount == 0)
+                    isolatedCount = protectedCount;
+                else if (protectedCount > 0 && visibleCount > 0)
+                {
+                    // Both sets visible means protection leaked (should be exclusive). Prefer the
+                    // protected batch; visible are local preview kept Disabled separately.
+                    isolatedCount = protectedCount;
+                }
+
+                // Still respect local tool activity: do not commit while the tool is actively
+                // Applying/Clearing on this frame (BeginRealizeFrame set the flag).
+                if (_localToolOutputProtectedThisFrame)
+                {
+                    // Keep the batch armed; it will commit on the next quiet frame after
+                    // BeginRealizeFrame releases the protection. Only expire if window elapsed.
+                    if (System.Environment.TickCount - _armTick > ApplyWindowMs)
+                        InvalidateArmedBatch("apply window expired while waiting for quiet tool frame", isolatedCount);
+                }
+                else if (isolatedCount > 0 && ArmedBatchReferencesVanishedOriginal())
                 {
                     InvalidateArmedBatch("a referenced original vanished between arm and commit", isolatedCount);
                 }
                 else if (isolatedCount > 0)
                 {
-                    CommitRemoteNetTemps(isolatedCount);
+                    // Re-enable the protected batch before counting/committing – ApplyNetSystem
+                    // only sees enabled Temps.
+                    if (protectedCount > 0)
+                        ReleaseTrackedTemps(_protectedRemoteNetTemps);
+                    // Recompute after re-enable for accurate count.
+                    isolatedCount = _tempNetEntities.CalculateEntityCount();
+                    if (isolatedCount > 0)
+                        CommitRemoteNetTemps(isolatedCount);
+                    else if (System.Environment.TickCount - _armTick > ApplyWindowMs)
+                        InvalidateArmedBatch("apply window expired before the batch materialised", isolatedCount);
                 }
                 else if (System.Environment.TickCount - _armTick > ApplyWindowMs)
                 {
@@ -146,6 +178,9 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
         private void DisableQueryEntities(EntityQuery query, List<Entity> destination)
         {
             if (query.IsEmptyIgnoreFilter) return;
+            // Avoid re-disabling entities already tracked as protected/isolated – prevents
+            // duplicate AddComponent<Disabled> churn when the same batch is seen across frames.
+            if (destination.Count > 0) return;
             NativeArray<Entity> entities = query.ToEntityArray(Allocator.Temp);
             try
             {
@@ -256,10 +291,24 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
             _localToolOutputProtectedThisFrame = false;
             if (!_pendingApply) return;
 
+            // If already protecting, keep the existing Disabled set alive across frames without
+            // re-issuing AddComponent<Disabled> (which thrashes archetypes 60fps and races DOTS jobs).
+            // Only release when the local tool becomes idle so the quiet frame can commit.
             if (_protectedRemoteNetTemps.Count > 0)
             {
-                _localToolOutputProtectedThisFrame = true;
-                return;
+                global::Game.Tools.ToolBaseSystem active = _toolSystem != null ? _toolSystem.activeTool : null;
+                bool stillApply = active != null &&
+                                  (active.applyMode == global::Game.Tools.ApplyMode.Apply ||
+                                   active.applyMode == global::Game.Tools.ApplyMode.Clear);
+                if (stillApply)
+                {
+                    _localToolOutputProtectedThisFrame = true;
+                    return;
+                }
+
+                // Tool went idle – re-enable the batch so RealizePending can commit it this frame.
+                ReleaseTrackedTemps(_protectedRemoteNetTemps);
+                // Fall through to allow commit; do not re-protect this frame.
             }
 
             global::Game.Tools.ToolBaseSystem tool = _toolSystem != null ? _toolSystem.activeTool : null;
@@ -357,6 +406,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
             _pendingApply = false;
             _awaitingDrain = false;
             if (count > 0) DiscardStaleNetTemps(reason);
+            ReleaseTrackedTemps(_protectedRemoteNetTemps);
             ReleaseTrackedTemps(_isolatedLocalNetTemps);
 
             System.Action replay = _onCommitLost;
@@ -380,7 +430,12 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
         /// <summary>Finish structural isolation after ToolOutputBarrier has consumed this frame.</summary>
         public void FinishIsolationAfterToolOutput()
         {
-            if (_protectedRemoteNetTemps.Count > 0) ReleaseTrackedTemps(_protectedRemoteNetTemps);
+            // Protected remote batch is persistent across frames while the local tool stays in
+            // Apply/Clear – BeginRealizeFrame keeps it Disabled and will release it once the
+            // tool goes idle. Do not unconditionally release here (that caused 60fps disable/enable churn).
+            // Only clear if no longer pending (e.g. drained or invalidated) – Begin handles idle release.
+            if (_protectedRemoteNetTemps.Count > 0 && !_pendingApply)
+                ReleaseTrackedTemps(_protectedRemoteNetTemps);
             _localToolOutputProtectedThisFrame = false;
 
             if (_clearLocalNetIsolationAfterBarrier)

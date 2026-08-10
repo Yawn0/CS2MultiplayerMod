@@ -20,31 +20,15 @@ namespace CS2MultiplayerMod.Game.Sync.Infrastructure
         private static readonly object DrainGate = new object();
         private static readonly List<Action> Drains = new List<Action>();
 
-        private sealed class Counter
-        {
-            public int Value;
-        }
-
-        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, Counter> Counts =
-            new System.Runtime.CompilerServices.ConditionalWeakTable<object, Counter>();
-
         public static void Push<T>(ConcurrentQueue<T> queue, T item, int cap = DefaultCap)
         {
             queue.Enqueue(item);
-            Counter counter = Counts.GetOrCreateValue(queue);
-            int current = System.Threading.Interlocked.Increment(ref counter.Value);
-
-            if (current > cap)
-            {
-                int actualCount = queue.Count;
-                System.Threading.Interlocked.Exchange(ref counter.Value, actualCount);
-
-                T dropped;
-                while (actualCount > cap && queue.TryDequeue(out dropped))
-                {
-                    actualCount = System.Threading.Interlocked.Decrement(ref counter.Value);
-                }
-            }
+            // Keep cap enforcement simple and correct: queue.Count is O(N) but cap shedding
+            // only triggers on overflow (rare, outside map loads). The previous atomic-counter
+            // optimization raced with Clear() and used queue.Count anyway, so it saved nothing
+            // while allowing counter drift and unbounded growth under spam (zone-paint 50k).
+            T dropped;
+            while (queue.Count > cap && queue.TryDequeue(out dropped)) { }
         }
 
         /// <summary>Empty a queue (used by each system's registered drain on a world reload).</summary>
@@ -52,11 +36,6 @@ namespace CS2MultiplayerMod.Game.Sync.Infrastructure
         {
             T dropped;
             while (queue.TryDequeue(out dropped)) { }
-            Counter counter;
-            if (Counts.TryGetValue(queue, out counter))
-            {
-                System.Threading.Interlocked.Exchange(ref counter.Value, 0);
-            }
         }
 
         /// <summary>

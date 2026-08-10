@@ -72,7 +72,8 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
 
         /// <summary>
         /// Strategy 5 Fast-Path: Applies an in-memory incremental state delta bundle instantly
-        /// without unloading or reloading the game map.
+        /// without unloading or reloading the game map. Editable channels respect the in-flight
+        /// edit window (like snapshots) so a delta does not clobber a local tax/policy edit.
         /// </summary>
         private void ApplyIncomingDeltas()
         {
@@ -90,10 +91,28 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
                     IStateChannel channel;
                     if (!_channels.TryGetValue(item.ChannelId, out channel)) continue;
 
+                    // Editable channels must not overwrite a pending local edit.
+                    if (_editable.Contains(item.ChannelId))
+                    {
+                        // Reuse the same pending-edit logic as snapshots: synthesize a snapshot
+                        // wrapper so we honor the 5s in-flight window and _lastHostPayload tracking.
+                        var synth = new StateSnapshotMessage(item.ChannelId, item.Data);
+                        if (!ShouldApplyEditable(synth)) continue;
+                        // ShouldApplyEditable already updated _lastHostPayload for us when it returns true;
+                        // now apply for real (payload identical to synth.Data).
+                    }
+                    else
+                    {
+                        // Authoritative channels: track last host payload for DetectLocalEdits baseline.
+                        _lastHostPayload[item.ChannelId] = item.Data;
+                    }
+
                     try
                     {
                         channel.Apply(EntityManager, new NetworkReader(item.Data));
                         appliedChannels++;
+                        if (!_editable.Contains(item.ChannelId))
+                            _applied++;
                     }
                     catch (System.Exception ex)
                     {
@@ -102,8 +121,9 @@ namespace CS2MultiplayerMod.Game.Sync.Systems
                 }
 
                 sw.Stop();
-                Mod.log.Info("[MP] Strategy 5 Fast-Path: Realized in-memory state delta across " + appliedChannels +
-                             " channels in " + sw.ElapsedMilliseconds + " ms. (0s reload time!)");
+                if (appliedChannels > 0)
+                    Mod.log.Info("[MP] Strategy 5 Fast-Path: Realized in-memory state delta across " + appliedChannels +
+                                 " channels in " + sw.ElapsedMilliseconds + " ms. (0s reload time!)");
             }
         }
 
