@@ -55,7 +55,7 @@ namespace CS2MultiplayerMod.Game.Sync.Systems.Net
             // Definitions created on the prior ToolUpdate have now become remote Temp net entities.
             // A quiet local-tool frame applies only that enabled net set. On a local Apply/Clear frame,
             // BeginRealizeFrame protected the remote set instead and this transaction waits intact.
-            if (_pendingApply && !_localToolOutputProtectedThisFrame)
+            if (_pendingApply)
             {
                 int isolatedCount = _tempNetEntities.CalculateEntityCount();
                 if (isolatedCount > 0 && ArmedBatchReferencesVanishedOriginal())
