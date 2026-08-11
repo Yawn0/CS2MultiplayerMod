@@ -11,7 +11,7 @@ namespace CS2MultiplayerMod
 {
     public class Mod : IMod
     {
-        public const string Name = "CS2MultiplayerMod";
+        public const string Name = "CS2MultiplayerTest";
 
         public static ILog log = LogManager.GetLogger(Name).SetShowsErrorsInUI(false);
 

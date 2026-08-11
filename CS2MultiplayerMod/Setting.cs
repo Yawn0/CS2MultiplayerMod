@@ -8,7 +8,7 @@ using Game.Settings;
 
 namespace CS2MultiplayerMod
 {
-    [FileLocation(nameof(CS2MultiplayerMod))]
+    [FileLocation("CS2MultiplayerTest")]
     [SettingsUITabOrder(GeneralTab, JoinTab, HostTab)]
     [SettingsUIGroupOrder(GeneralGroup, StatusGroup, SessionGroup, JoinSetupGroup, JoinActionGroup, HostSetupGroup, HostActionGroup)]
     [SettingsUIShowGroupName(GeneralGroup, StatusGroup, SessionGroup, JoinSetupGroup, JoinActionGroup, HostSetupGroup, HostActionGroup)]

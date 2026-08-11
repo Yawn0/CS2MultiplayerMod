@@ -2,6 +2,10 @@
 
     <PropertyGroup>
         <Configurations>Debug;Release</Configurations>
+        <AssemblyName>CS2MultiplayerTest</AssemblyName>
+        <RootNamespace>CS2MultiplayerMod</RootNamespace>
+        <!-- Distinct deploy folder so TEST fork does not overwrite the og mod (DeployDir = $(LocalModsPath)\$(TargetName)) -->
+        <!-- Keep namespace as CS2MultiplayerMod for code compat, only assembly/folder changes -->
 
         <!--The file where mod information which is required for publishing mod on PDX mods are stored-->
         <PublishConfigurationPath>Properties\PublishConfiguration.xml</PublishConfigurationPath>

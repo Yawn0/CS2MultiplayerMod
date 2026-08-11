@@ -39,12 +39,19 @@ namespace CS2MultiplayerMod.Game
             if (saveBytes == null || saveBytes.Length == 0)
             {
                 log.Warn("[MP] Received an empty host world; ignoring.");
+                Diagnostics.FlightRecorder.Note("stage: empty blob");
                 return false;
             }
 
             string dir = SavesDirectory();
-            if (dir == null) { log.Warn("[MP] Saves folder not found; cannot load host map."); return false; }
+            if (dir == null)
+            {
+                log.Warn("[MP] Saves folder not found; cannot load host map.");
+                Diagnostics.FlightRecorder.Note("stage: no saves dir");
+                return false;
+            }
 
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 // Drop any previous transient world (file + index entry) first, so a
@@ -54,20 +61,66 @@ namespace CS2MultiplayerMod.Game
 
                 Directory.CreateDirectory(dir);
                 string path = Path.Combine(dir, TransientName + SaveExtension);
-                File.WriteAllBytes(path, saveBytes);
-                log.Info("[MP] Host world staged at '" + path + "' (" + (saveBytes.Length / 1024) + " KB).");
+
+                // Phase 4: use FileStream with WriteThrough to avoid AV scan lock delay that
+                // previously left a 1s gap between "staged" and "Loading". Pre-allocate and
+                // handle IOException with a single 100ms retry (HDD/AV race).
+                if (!TryWriteStagedFile(path, saveBytes, log, sw))
+                    return false;
+
+                log.Info("[MP] Host world staged at '" + path + "' (" + (saveBytes.Length / 1024) + " KB) in " + sw.ElapsedMilliseconds + "ms.");
+                Diagnostics.FlightRecorder.Note("world staged " + (saveBytes.Length >> 10) + "KB in " + sw.ElapsedMilliseconds + "ms at " + path);
                 log.Info("[MP] Host world received (" + (saveBytes.Length / 1024) + " KB); loading into game...");
                 return TryLoad(log);
             }
             catch (Exception ex)
             {
-                log.Error("[MP] Failed to stage host map: " + ex.Message);
+                sw.Stop();
+                log.Error("[MP] Failed to stage host map after " + sw.ElapsedMilliseconds + "ms: " + ex.GetType().Name + ": " + ex.Message);
+                Diagnostics.FlightRecorder.NoteException("stage", ex);
                 return false;
             }
         }
 
+        private static bool TryWriteStagedFile(string path, byte[] bytes, IModLogger log, System.Diagnostics.Stopwatch sw)
+        {
+            const int maxAttempts = 2;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                try
+                {
+                    // WriteThrough ensures data hits disk before we try to register; SequentialScan
+                    // hints the OS for large 60MB write. 64KB buffer matches blob chunk.
+                    using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024, FileOptions.WriteThrough | FileOptions.SequentialScan))
+                    {
+                        fs.Write(bytes, 0, bytes.Length);
+                        fs.Flush(true);
+                    }
+                    return true;
+                }
+                catch (IOException ex) when (attempt < maxAttempts)
+                {
+                    log.Warn("[MP] Staging file busy, retrying in 100ms (attempt " + attempt + "/" + maxAttempts + "): " + ex.Message);
+                    Diagnostics.FlightRecorder.Note("stage write retry " + attempt + " for " + Path.GetFileName(path));
+                    System.Threading.Thread.Sleep(100);
+                }
+                catch (Exception ex)
+                {
+                    sw.Stop();
+                    log.Error("[MP] Failed to write staged file '" + Path.GetFileName(path) + "': " + ex.GetType().Name + ": " + ex.Message);
+                    Diagnostics.FlightRecorder.NoteException("stage write", ex);
+                    return false;
+                }
+            }
+            sw.Stop();
+            log.Error("[MP] Failed to write staged file after retries.");
+            Diagnostics.FlightRecorder.Note("stage write failed after retries");
+            return false;
+        }
+
         private static bool TryLoad(IModLogger log)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 // The game only ever sees savegames it has indexed in AssetDatabase.user.
@@ -80,20 +133,35 @@ namespace CS2MultiplayerMod.Game
                 RegisterStagedSave(log);
 
                 SaveGameMetadata metadata = FindStagedSave();
+                if (metadata == null)
+                {
+                    // Phase 4: AV or HDD race - retry once after 100ms before giving up
+                    Diagnostics.FlightRecorder.Note("stage: not indexed, retry in 100ms");
+                    System.Threading.Thread.Sleep(100);
+                    RegisterStagedSave(log);
+                    metadata = FindStagedSave();
+                }
+
                 if (metadata != null)
                 {
+                    sw.Stop();
+                    Diagnostics.FlightRecorder.Note("stage: indexed in " + sw.ElapsedMilliseconds + "ms, loading");
                     GameManager.instance.Load(GameMode.Game, Purpose.LoadGame, metadata);
-                    log.Info("[MP] Loading host world - joining the session.");
+                    log.Info("[MP] Loading host world - joining the session (" + sw.ElapsedMilliseconds + "ms stage).");
                     return true;
                 }
 
-                log.Warn("[MP] Host world staged but could not be registered with the save index. " +
+                sw.Stop();
+                log.Warn("[MP] Host world staged but could not be registered with the save index after " + sw.ElapsedMilliseconds + "ms. " +
                          "Run /sync to retry, or load '" + TransientName + "' from Load Game.");
+                Diagnostics.FlightRecorder.Note("stage: index failed after " + sw.ElapsedMilliseconds + "ms");
                 return false;
             }
             catch (Exception ex)
             {
-                log.Error("[MP] Auto-load failed: " + ex.Message + " - the world is staged as '" + TransientName + "' to load manually.");
+                sw.Stop();
+                log.Error("[MP] Auto-load failed after " + sw.ElapsedMilliseconds + "ms: " + ex.GetType().Name + ": " + ex.Message + " - the world is staged as '" + TransientName + "' to load manually.");
+                Diagnostics.FlightRecorder.NoteException("stage load", ex);
                 return false;
             }
         }
@@ -114,8 +182,14 @@ namespace CS2MultiplayerMod.Game
         private static void RegisterStagedSave(IModLogger log)
         {
             string dir = SavesDirectory();
-            if (dir == null) return;
+            if (dir == null)
+            {
+                log.Warn("[MP] Saves directory unknown; cannot register staged world.");
+                Diagnostics.FlightRecorder.Note("stage: register no dir");
+                return;
+            }
 
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 // Mirror the watcher: build the entry from the real, forward-slashed file
@@ -125,12 +199,17 @@ namespace CS2MultiplayerMod.Game
                 string fileName = Path.GetFileName(fullPath);
                 AssetDataPath entryPath = AssetDataPath.Create(fileDir, fileName, hasExtension: true, EscapeStrategy.None);
                 AssetDatabase.user.dataSource.AddEntry(entryPath, typeof(PackageAsset));
+                sw.Stop();
+                if (sw.ElapsedMilliseconds > 50)
+                    Diagnostics.FlightRecorder.Note("stage: register done in " + sw.ElapsedMilliseconds + "ms");
             }
             catch (Exception ex)
             {
+                sw.Stop();
                 // Non-fatal: if the engine's watcher later notices the file (e.g. on an
                 // alt-tab) the lookup can still succeed; otherwise the caller recovers.
-                log.Warn("[MP] Could not register the host world with the save index: " + ex.Message);
+                log.Warn("[MP] Could not register the host world with the save index after " + sw.ElapsedMilliseconds + "ms: " + ex.GetType().Name + ": " + ex.Message);
+                Diagnostics.FlightRecorder.NoteException("stage register", ex);
             }
         }
 
@@ -206,12 +285,19 @@ namespace CS2MultiplayerMod.Game
             // relying on it broke map loading for every normal player.
             string userData = null;
             try { userData = Colossal.PSI.Environment.EnvPath.kUserDataPath; }
-            catch (Exception) { }
+            catch (Exception ex)
+            {
+                Diagnostics.FlightRecorder.Note("saves dir: EnvPath failed " + ex.GetType().Name);
+            }
 
             if (string.IsNullOrEmpty(userData))
                 userData = Environment.GetEnvironmentVariable("CSII_USERDATAPATH", EnvironmentVariableTarget.User);
 
-            if (string.IsNullOrEmpty(userData)) return null;
+            if (string.IsNullOrEmpty(userData))
+            {
+                Diagnostics.FlightRecorder.Note("saves dir: no userData");
+                return null;
+            }
             return Path.Combine(userData, "Saves");
         }
     }
